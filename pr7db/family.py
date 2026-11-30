@@ -1,7 +1,8 @@
 """The Paragon family's other apps on this computer (no Qt): found through their installers' uninstall entries
 (each AppId is permanent), else the default per-user folder; on Linux (PR7-OS) by their launchers on the PATH
 (/usr/bin/pr7-e ...). Started with files or folders. Used for the family's links between apps, and to offer PR7-U
-(the family installer) from Check for Updates."""
+(the family installer) from Check for Updates. Paragon Photo (an MSI, not Inno Setup) is in MSI_APPS: found through
+Windows' App Paths entry, and for PR7-U through its UpgradeCode (`msi_entry`)."""
 
 from __future__ import annotations
 
@@ -33,10 +34,105 @@ APPS = {"PR7-Z": "{9914C6C8-01EC-476F-845D-98F814A0426E}", "PR7-W": "{D8F51204-6
         "PR7-BK": "{9C8D5648-E4E9-4E7F-B684-DE9E5D1C1B23}",
         "PR7-TM": "{1B3CDC35-2FB9-49F0-A5F3-7211F808AF28}"}
 UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{}_is1"
+# Family apps with an MSI installer instead of Inno Setup: name -> (UpgradeCode (permanent), program file). Kept apart
+# from APPS, which the PR7 apps' own code walks.
+MSI_APPS = {"Paragon Photo": ("{39556261-EBF9-45B1-A598-0799CD533032}", "paragon-photo")}
+APP_PATHS = r"Software\Microsoft\Windows\CurrentVersion\App Paths\{}.exe"
+
+
+def packed(guid: str) -> str:
+    """Windows Installer's packed form of a GUID (how it names its registry keys): the first three groups reversed,
+    then each byte of the last two groups with its two hex digits swapped."""
+    g = guid.strip("{}").replace("-", "").upper()
+    parts = [g[0:8][::-1], g[8:12][::-1], g[12:16][::-1]]
+    parts += ["".join(g[i + 1] + g[i] for i in range(16, 32, 2))]
+    return "".join(parts)
+
+
+def unpacked(p: str) -> str:
+    """packed() back to {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} (the operation is its own inverse)."""
+    g = packed("{" + p + "}")
+    return "{%s-%s-%s-%s-%s}" % (g[0:8], g[8:12], g[12:16], g[16:20], g[20:32])
+
+
+def msi_entry(app: str, reader=None) -> dict | None:
+    """An MSI app's uninstall entry: {ProductCode, DisplayVersion, InstallLocation, UninstallString}, found through
+    its UpgradeCode (Windows Installer's UpgradeCodes key, yours then the PC's), else by its name. `reader(hive, key,
+    values=None)` stands in for the registry in tests: a key's values (dict) or names of its values / subkeys."""
+    if app not in MSI_APPS:
+        return None
+    upgrade, _ = MSI_APPS[app]
+    read = reader or _read_registry
+    if reader is None and sys.platform != "win32":
+        return None
+    codes = []
+    for hive, key in (("HKCU", r"Software\Microsoft\Installer\UpgradeCodes"),
+                      ("HKLM", r"SOFTWARE\Classes\Installer\UpgradeCodes")):
+        names = read(hive, key + "\\" + packed(upgrade), "names")
+        codes += [unpacked(n) for n in (names or []) if len(n) == 32]
+    homes = [("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+             ("HKLM", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+             ("HKLM", r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")]
+    for code in codes:
+        for hive, base in homes:
+            values = read(hive, base + "\\" + code)
+            if values:
+                return {"ProductCode": code, **values}
+    for hive, base in homes:                         # not where expected: by the name it shows in Settings > Apps
+        for sub in read(hive, base, "subkeys") or []:
+            values = read(hive, base + "\\" + sub)
+            if values and values.get("DisplayName") == app and sub.startswith("{"):
+                return {"ProductCode": sub, **values}
+    return None
+
+
+def _read_registry(hive: str, key: str, what: str | None = None):
+    import winreg
+    root = winreg.HKEY_CURRENT_USER if hive == "HKCU" else winreg.HKEY_LOCAL_MACHINE
+    try:
+        with winreg.OpenKey(root, key) as k:
+            if what == "subkeys":
+                return [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
+            if what == "names":
+                return [winreg.EnumValue(k, i)[0] for i in range(winreg.QueryInfoKey(k)[1])]
+            out = {}
+            for name in ("DisplayName", "DisplayVersion", "InstallLocation", "UninstallString"):
+                try:
+                    out[name] = str(winreg.QueryValueEx(k, name)[0])
+                except OSError:
+                    out[name] = ""
+            return out
+    except OSError:
+        return None
+
+
+def _find_msi(app: str) -> str | None:
+    """Its program: Windows' App Paths entry (the installer writes it), else the installer's default folders; on
+    Linux the program on the PATH."""
+    exe_name = MSI_APPS[app][1]
+    if sys.platform != "win32":
+        return shutil.which(exe_name)
+    import winreg
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, APP_PATHS.format(exe_name)) as k:
+                exe = str(winreg.QueryValueEx(k, "")[0]).strip('"')
+                if os.path.isfile(exe):
+                    return exe
+        except OSError:
+            continue
+    for base in (os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs"), os.environ.get("ProgramW6432", ""),
+                 os.environ.get("ProgramFiles", "")):
+        exe = os.path.join(base, "Paragon", app, f"{exe_name}.exe")
+        if base and os.path.isfile(exe):
+            return exe
+    return None
 
 
 def find(app: str) -> str | None:
     """The installed app's .exe (Linux: its launcher), or None."""
+    if app in MSI_APPS:
+        return _find_msi(app)
     if app not in APPS:
         return None
     if sys.platform != "win32":                     # PR7-OS installs each app's launcher as /usr/bin/pr7-<x>

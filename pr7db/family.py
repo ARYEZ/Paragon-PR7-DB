@@ -32,7 +32,8 @@ APPS = {"PR7-Z": "{9914C6C8-01EC-476F-845D-98F814A0426E}", "PR7-W": "{D8F51204-6
         "PR7-LN": "{CF87A58B-036E-4398-BC81-BCECF5A010A7}",
         "PR7-HW": "{A805BD4F-97AC-4B0E-A173-574E7779EA1A}",
         "PR7-BK": "{9C8D5648-E4E9-4E7F-B684-DE9E5D1C1B23}",
-        "PR7-TM": "{1B3CDC35-2FB9-49F0-A5F3-7211F808AF28}"}
+        "PR7-TM": "{1B3CDC35-2FB9-49F0-A5F3-7211F808AF28}",
+        "PR7-H": "{3FA27636-2A77-4815-B2CF-00BABAAF7502}"}
 UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{}_is1"
 # Family apps with an MSI installer instead of Inno Setup: name -> (UpgradeCode (permanent), program file). Kept apart
 # from APPS, which the PR7 apps' own code walks.

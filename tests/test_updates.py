@@ -175,3 +175,81 @@ def test_the_family_installer_is_offered(qapp, monkeypatch):
     assert w.update_dialog.family is None
     w.update_dialog.done(0)
     s.remove("updates")
+
+
+# ------------------------------------------------------------------ the web pages when GitHub's API says no
+@pytest.fixture(autouse=True)
+def api_fresh(monkeypatch):
+    monkeypatch.setattr(updates, "_api_rests_until", 0.0)
+
+
+def pages(version="9.0.0", files=None, changelog=None, api=None, seen=None):
+    """GitHub stood in by a function: the API (refusing with "rate limit" unless `api` answers) and its web pages."""
+    import email.message
+    import time
+    import urllib.error
+    repo = updates.REPO
+    files = files if files is not None else [f"PR7-DB-v{version}-windows-x64.zip", f"PR7-DB-Setup-{version}.exe"]
+
+    def fetch(url):
+        if seen is not None:
+            seen.append(url)
+        if url.startswith("https://api.github.com/"):
+            if api is not None:
+                return api(url)
+            h = email.message.Message()
+            h["X-RateLimit-Reset"] = str(int(time.time()) + 600)
+            raise urllib.error.HTTPError(url, 403, "rate limit exceeded", h, None)
+        if url == f"https://github.com/{repo}/releases/latest":
+            tag = f'<meta property="og:url" content="/{repo}/releases/tag/v{version}" />' if version else \
+                f'<meta property="og:url" content="/{repo}/releases" />'
+            return f"<html><head>{tag}</head></html>".encode()
+        if url == f"https://github.com/{repo}/releases/expanded_assets/v{version}":
+            return "".join(f'<a href="/{repo}/releases/download/v{version}/{f}" rel="nofollow">{f}</a>'
+                           for f in files).encode()
+        if url == f"https://raw.githubusercontent.com/{repo}/v{version}/CHANGELOG.md" and changelog is not None:
+            return changelog.encode()
+        raise OSError("not found")
+    return fetch
+
+
+def test_rate_limited_api_falls_back_to_the_web_pages():
+    seen = []
+    log = "# Changelog\n\n## 9.0.0\n\n- **Something new**\n- A fix\n\n## 8.9.9\n\n- Older\n"
+    rel = updates.latest(pages(changelog=log, seen=seen))
+    assert rel.version == "9.0.0" and rel.size == 0
+    assert rel.installer == f"https://github.com/{updates.REPO}/releases/download/v9.0.0/PR7-DB-Setup-9.0.0.exe"
+    assert rel.page == f"https://github.com/{updates.REPO}/releases/tag/v9.0.0"
+    assert rel.notes == "- **Something new**\n- A fix"
+    assert updates.api_resting() and seen[0].startswith("https://api.github.com/")
+    seen.clear()
+    assert updates.check("1.0.0", pages(changelog=log, seen=seen)).version == "9.0.0"
+    assert not any(u.startswith("https://api.github.com/") for u in seen)   # resting: not asked again
+
+
+def test_web_pages_without_a_release_or_installer():
+    assert updates.latest(pages(version="")) is None                 # no release: the releases list is shown
+    assert updates.latest(pages(files=["PR7-DB-v9.0.0-windows-x64.zip"])) is None
+    assert updates.latest(pages()).notes == ""                        # no CHANGELOG: offered all the same
+
+
+def test_api_still_used_when_it_answers():
+    seen = []
+    rel = updates.latest(pages(api=answer("9.0.0"), seen=seen))
+    assert rel.size == 5 and len(seen) == 1
+
+
+def test_both_unreachable_says_so():
+    def down(url):
+        raise OSError("network is unreachable")
+    with pytest.raises(updates.UpdateError, match="couldn’t be reached"):
+        updates.latest(down)
+    assert not updates.api_resting()                                  # offline isn't a rate limit
+
+
+def test_download_without_a_known_size_checks_the_length(web, tmp_path):
+    url, payload = web
+    seen = []
+    path = updates.download(updates.Release("9.0.0", "page", url, 0, ""), str(tmp_path / "dl"),
+                            progress=lambda got, total: seen.append(total))
+    assert open(path, "rb").read() == payload and seen[-1] == len(payload)

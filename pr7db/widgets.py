@@ -97,7 +97,7 @@ def draw_mark(p: QPainter, area: QRectF, glow: bool = True) -> QRectF:
 
 
 class Header(QWidget):
-    """64 px family header: PARAGON and the PR7-DB mark, a subtitle; the current finish on the right."""
+    """64 px family header: the PR7-DB mark, a subtitle; the current finish on the right."""
 
     def __init__(self, subtitle: str = "DATABASE", parent=None):
         super().__init__(parent)
@@ -113,10 +113,8 @@ class Header(QWidget):
         c = QColor(theme.GLOW); c.setAlphaF(0.07)
         glow.setColorAt(0, c); glow.setColorAt(1, QColor(0, 0, 0, 0))
         p.fillRect(r, glow)
-        f = QFont("Inter", 1); f.setPixelSize(21)
-        p.setFont(f); p.setPen(QColor(theme.TEXT))
-        p.drawText(QRectF(22, 0, 200, r.height()), Qt.AlignVCenter | Qt.AlignLeft, "PARAGON")
-        mark = draw_mark(p, QRectF(140, 19, 200, 26))
+        # The mark alone, where PARAGON began (the owner took the word off every family header)
+        mark = draw_mark(p, QRectF(22, 19, 200, 26))
         f2 = QFont("Inter", 1); f2.setPixelSize(12); f2.setWeight(QFont.DemiBold)
         p.setFont(f2); p.setPen(QColor(theme.TEXT_DIM))
         p.drawText(QRectF(mark.right() + 16, 0, 300, r.height()), Qt.AlignVCenter | Qt.AlignLeft, self.subtitle)
